@@ -1,0 +1,357 @@
+module Dash exposing
+    ( PlayerId(..)
+    , Representation
+    , StreamInfo
+    , MediaType(..)
+    , create
+    , initialize
+    , destroy
+    , reset
+    , getRepresentations
+    , getCurrentRepresentation
+    , setRepresentation
+    , setAutoSwitchQuality
+    , getStreamInfo
+    , getBufferLength
+    , setProtectionData
+    , onManifestLoaded
+    , onRepresentationSwitch
+    , onError
+    , onStreamInitialized
+    , clearManifestLoadedHandler
+    , clearRepresentationSwitchHandler
+    , clearErrorHandler
+    , clearStreamInitializedHandler
+    , mediaTypeToString
+    )
+
+
+{-| MPEG-DASH adaptive streaming for Canopy.
+
+Typed wrapper around dash.js for MPEG-DASH playback. Supports adaptive
+bitrate streaming, DRM/EME protection, live streams, and multi-track
+audio. Requires dash.js to be available as a peer dependency before
+these functions are called.
+
+# Types
+@docs PlayerId, Representation, StreamInfo, MediaType
+
+# Lifecycle
+@docs create, initialize, destroy, reset
+
+# Quality Control
+@docs getRepresentations, getCurrentRepresentation, setRepresentation, setAutoSwitchQuality
+
+# State Queries
+@docs getStreamInfo, getBufferLength
+
+# DRM Configuration
+@docs setProtectionData
+
+# Event Handlers
+@docs onManifestLoaded, onRepresentationSwitch, onError, onStreamInitialized
+@docs clearManifestLoadedHandler, clearRepresentationSwitchHandler
+@docs clearErrorHandler, clearStreamInitializedHandler
+
+# Utilities
+@docs mediaTypeToString
+
+-}
+
+
+import Media exposing (MediaId, Error)
+import Task exposing (Task)
+
+foreign import javascript "external/dash.js" as DashFFI
+
+
+
+-- TYPES
+
+
+{-| Opaque handle to a dash.js player instance. Obtained from `create`. -}
+type PlayerId
+    = PlayerId Int
+
+
+{-| A video or audio quality representation from a DASH manifest.
+
+  - `index` — zero-based position in the representation list.
+  - `bitrate` — target bitrate in bits per second.
+  - `width` / `height` — video resolution in pixels (0 for audio).
+
+-}
+type alias Representation =
+    { index : Int
+    , bitrate : Int
+    , width : Int
+    , height : Int
+    }
+
+
+{-| High-level information about the active DASH stream. -}
+type alias StreamInfo =
+    { duration : Float
+    , isLive : Bool
+    }
+
+
+{-| Selects between the video and audio adaptation sets when querying or
+controlling quality. -}
+type MediaType
+    = Video
+    | Audio
+
+
+{-| Convert a MediaType to the dash.js string identifier.
+
+Used internally when calling dash.js APIs that accept `"video"` or `"audio"`.
+
+-}
+mediaTypeToString : MediaType -> String
+mediaTypeToString mt =
+    case mt of
+        Video ->
+            "video"
+
+        Audio ->
+            "audio"
+
+
+
+-- LIFECYCLE
+
+
+{-| Create a new dash.js player instance.
+
+Fails with `NotSupported` if dash.js is not loaded on the page.
+
+    Dash.create
+        |> Task.attempt GotPlayer
+
+-}
+create : Task Error PlayerId
+create =
+    DashFFI.dashCreate ()
+
+
+{-| Initialize the dash.js player with a media element and manifest URL.
+
+Attaches the player to the element, loads the MPD manifest, and
+optionally starts playback immediately. Call after `create`.
+
+    Dash.initialize playerId model.mediaId "https://example.com/stream.mpd" True
+        |> Task.attempt PlayerInitialized
+
+-}
+initialize : PlayerId -> MediaId -> String -> Bool -> Task Error ()
+initialize (PlayerId id) mediaId url autoPlay =
+    DashFFI.dashInitialize id (Media.unwrapId mediaId) url autoPlay
+
+
+{-| Destroy the dash.js player and release all resources.
+
+After calling this, the PlayerId is no longer valid.
+
+    Dash.destroy playerId
+
+-}
+destroy : PlayerId -> Cmd msg
+destroy (PlayerId id) =
+    DashFFI.dashDestroyCmd Task.perform id
+
+
+{-| Reset the dash.js player to its initial state without destroying it.
+
+Useful for loading a new source into the same player instance.
+
+    Dash.reset playerId
+
+-}
+reset : PlayerId -> Cmd msg
+reset (PlayerId id) =
+    DashFFI.dashResetCmd Task.perform id
+
+
+
+-- QUALITY CONTROL
+
+
+{-| Get the list of available representations for the given media type.
+
+Returns an empty list before the manifest is loaded.
+
+    Dash.getRepresentations playerId Dash.Video
+        |> Task.perform GotRepresentations
+
+-}
+getRepresentations : PlayerId -> MediaType -> Task Never (List Representation)
+getRepresentations (PlayerId id) mt =
+    DashFFI.dashGetRepresentations id (mediaTypeToString mt)
+
+
+{-| Get the currently active representation for the given media type.
+
+Returns Nothing when the player has not yet selected a representation.
+
+    Dash.getCurrentRepresentation playerId Dash.Video
+        |> Task.perform GotCurrentRepresentation
+
+-}
+getCurrentRepresentation : PlayerId -> MediaType -> Task Never (Maybe Representation)
+getCurrentRepresentation (PlayerId id) mt =
+    DashFFI.dashGetCurrentRepresentation id (mediaTypeToString mt)
+
+
+{-| Set the quality representation by index for the given media type.
+
+Disables automatic quality switching for that track. Pass the index from
+`getRepresentations`.
+
+    Dash.setRepresentation playerId Dash.Video 2
+
+-}
+setRepresentation : PlayerId -> MediaType -> Int -> Cmd msg
+setRepresentation (PlayerId id) mt index =
+    DashFFI.dashSetRepresentationCmd Task.perform id (mediaTypeToString mt) index
+
+
+{-| Enable or disable automatic quality switching for the given media type.
+
+When True, dash.js selects quality automatically based on bandwidth.
+When False, the current representation is locked until changed manually.
+
+    -- Enable auto ABR for video
+    Dash.setAutoSwitchQuality playerId Dash.Video True
+
+-}
+setAutoSwitchQuality : PlayerId -> MediaType -> Bool -> Cmd msg
+setAutoSwitchQuality (PlayerId id) mt enabled =
+    DashFFI.dashSetAutoSwitchQualityCmd Task.perform id (mediaTypeToString mt) enabled
+
+
+
+-- STATE QUERIES
+
+
+{-| Get high-level information about the active stream.
+
+Returns Nothing if no stream has been initialized yet.
+
+    Dash.getStreamInfo playerId
+        |> Task.perform GotStreamInfo
+
+-}
+getStreamInfo : PlayerId -> Task Never (Maybe StreamInfo)
+getStreamInfo (PlayerId id) =
+    DashFFI.dashGetStreamInfo id
+
+
+{-| Get the number of seconds buffered ahead of the playhead for the
+given media type.
+
+    Dash.getBufferLength playerId Dash.Video
+        |> Task.perform GotBufferLength
+
+-}
+getBufferLength : PlayerId -> MediaType -> Task Never Float
+getBufferLength (PlayerId id) mt =
+    DashFFI.dashGetBufferLength id (mediaTypeToString mt)
+
+
+
+-- DRM CONFIGURATION
+
+
+{-| Configure DRM protection for a key system.
+
+Pass the key system string (e.g. `"com.widevine.alpha"`) and the
+license server URL. dash.js uses this during key acquisition when
+encrypted content is encountered.
+
+Works in concert with `canopy/eme` key system detection — use
+`Eme.isKeySystemSupported` to check availability before initializing.
+
+    Dash.setProtectionData playerId "com.widevine.alpha" "https://license.example.com/"
+
+-}
+setProtectionData : PlayerId -> String -> String -> Cmd msg
+setProtectionData (PlayerId id) keySystem licenseServerUrl =
+    DashFFI.dashSetProtectionDataCmd Task.perform id keySystem licenseServerUrl
+
+
+
+-- EVENT HANDLERS
+
+
+{-| Register a handler fired when the DASH manifest is loaded.
+
+Provides a StreamInfo with duration and live/VOD flag. Replaces any
+previous `onManifestLoaded` handler for this instance.
+
+    Dash.onManifestLoaded playerId GotStreamInfo
+
+-}
+onManifestLoaded : PlayerId -> (StreamInfo -> msg) -> Cmd msg
+onManifestLoaded (PlayerId id) toMsg =
+    DashFFI.dashOnManifestLoadedCmd Task.perform id toMsg
+
+
+{-| Register a handler fired when the active representation changes for
+the given media type.
+
+Fired on both manual selection and ABR-triggered switches.
+
+    Dash.onRepresentationSwitch playerId Dash.Video RepresentationChanged
+
+-}
+onRepresentationSwitch : PlayerId -> MediaType -> (Representation -> msg) -> Cmd msg
+onRepresentationSwitch (PlayerId id) mt toMsg =
+    DashFFI.dashOnRepresentationSwitchCmd Task.perform id (mediaTypeToString mt) toMsg
+
+
+{-| Register a handler fired when a dash.js error occurs.
+
+Provides a human-readable error message string.
+
+    Dash.onError playerId DashErrorOccurred
+
+-}
+onError : PlayerId -> (String -> msg) -> Cmd msg
+onError (PlayerId id) toMsg =
+    DashFFI.dashOnErrorCmd Task.perform id toMsg
+
+
+{-| Register a handler fired when the stream is fully initialized and
+ready for playback.
+
+    Dash.onStreamInitialized playerId StreamReady
+
+-}
+onStreamInitialized : PlayerId -> msg -> Cmd msg
+onStreamInitialized (PlayerId id) msg =
+    DashFFI.dashOnStreamInitializedCmd Task.perform id msg
+
+
+{-| Clear the manifest-loaded handler for this instance. -}
+clearManifestLoadedHandler : PlayerId -> Cmd msg
+clearManifestLoadedHandler (PlayerId id) =
+    DashFFI.dashClearManifestLoadedCmd Task.perform id
+
+
+{-| Clear the representation-switch handler for the given media type. -}
+clearRepresentationSwitchHandler : PlayerId -> MediaType -> Cmd msg
+clearRepresentationSwitchHandler (PlayerId id) mt =
+    DashFFI.dashClearRepresentationSwitchCmd Task.perform id (mediaTypeToString mt)
+
+
+{-| Clear the error handler for this instance. -}
+clearErrorHandler : PlayerId -> Cmd msg
+clearErrorHandler (PlayerId id) =
+    DashFFI.dashClearErrorCmd Task.perform id
+
+
+{-| Clear the stream-initialized handler for this instance. -}
+clearStreamInitializedHandler : PlayerId -> Cmd msg
+clearStreamInitializedHandler (PlayerId id) =
+    DashFFI.dashClearStreamInitializedCmd Task.perform id

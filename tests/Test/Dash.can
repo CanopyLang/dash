@@ -1,0 +1,253 @@
+module Test.Dash exposing (main, tests)
+
+import Basics exposing (..)
+import Maybe exposing (..)
+import Result exposing (..)
+import Dash
+import Media
+import Task
+import Test exposing (..)
+import Expect
+
+
+main : Test
+main =
+    tests
+
+
+tests : Test
+tests =
+    describe "Dash"
+        [ playerIdTests
+        , representationTests
+        , streamInfoTests
+        , mediaTypeTests
+        , taskTypeTests
+        ]
+
+
+playerIdTests : Test
+playerIdTests =
+    describe "PlayerId"
+        [ test "PlayerId preserves Int 0" <|
+            \() ->
+                let
+                    (Dash.PlayerId n) = Dash.PlayerId 0
+                in
+                Expect.equal n 0
+        , test "PlayerId preserves Int 1" <|
+            \() ->
+                let
+                    (Dash.PlayerId n) = Dash.PlayerId 1
+                in
+                Expect.equal n 1
+        , test "PlayerId preserves large Int" <|
+            \() ->
+                let
+                    (Dash.PlayerId n) = Dash.PlayerId 9999
+                in
+                Expect.equal n 9999
+        , test "two PlayerIds with same Int are equal" <|
+            \() ->
+                Expect.equal (Dash.PlayerId 3) (Dash.PlayerId 3)
+        , test "two PlayerIds with different Ints are not equal" <|
+            \() ->
+                Expect.notEqual (Dash.PlayerId 1) (Dash.PlayerId 2)
+        ]
+
+
+representationTests : Test
+representationTests =
+    describe "Representation"
+        [ test "Representation record preserves index" <|
+            \() ->
+                let
+                    repr : Dash.Representation
+                    repr = { index = 2, bitrate = 2000000, width = 1280, height = 720 }
+                in
+                Expect.equal repr.index 2
+        , test "Representation record preserves bitrate" <|
+            \() ->
+                let
+                    repr : Dash.Representation
+                    repr = { index = 0, bitrate = 400000, width = 640, height = 360 }
+                in
+                Expect.equal repr.bitrate 400000
+        , test "Representation record preserves width and height" <|
+            \() ->
+                let
+                    repr : Dash.Representation
+                    repr = { index = 3, bitrate = 5000000, width = 1920, height = 1080 }
+                in
+                Expect.equal (repr.width, repr.height) (1920, 1080)
+        , test "two Representations with same fields are equal" <|
+            \() ->
+                let
+                    r1 : Dash.Representation
+                    r1 = { index = 0, bitrate = 800000, width = 854, height = 480 }
+                    r2 : Dash.Representation
+                    r2 = { index = 0, bitrate = 800000, width = 854, height = 480 }
+                in
+                Expect.equal r1 r2
+        , test "two Representations with different bitrates are not equal" <|
+            \() ->
+                let
+                    r1 : Dash.Representation
+                    r1 = { index = 0, bitrate = 800000, width = 854, height = 480 }
+                    r2 : Dash.Representation
+                    r2 = { index = 1, bitrate = 2000000, width = 1280, height = 720 }
+                in
+                Expect.notEqual r1 r2
+        , test "empty representation list has length 0" <|
+            \() ->
+                let
+                    reprs : List Dash.Representation
+                    reprs = []
+                in
+                Expect.equal (List.length reprs) 0
+        , test "representation list preserves order" <|
+            \() ->
+                let
+                    r0 : Dash.Representation
+                    r0 = { index = 0, bitrate = 400000, width = 640, height = 360 }
+                    r1 : Dash.Representation
+                    r1 = { index = 1, bitrate = 2000000, width = 1280, height = 720 }
+                    reprs = [ r0, r1 ]
+                in
+                List.map .bitrate reprs
+                    |> Expect.equal [ 400000, 2000000 ]
+        ]
+
+
+streamInfoTests : Test
+streamInfoTests =
+    describe "StreamInfo"
+        [ test "StreamInfo preserves duration" <|
+            \() ->
+                let
+                    info : Dash.StreamInfo
+                    info = { duration = 3600.0, isLive = False }
+                in
+                Expect.equal info.duration 3600.0
+        , test "StreamInfo preserves isLive False" <|
+            \() ->
+                let
+                    info : Dash.StreamInfo
+                    info = { duration = 120.5, isLive = False }
+                in
+                Expect.equal info.isLive False
+        , test "StreamInfo preserves isLive True" <|
+            \() ->
+                let
+                    info : Dash.StreamInfo
+                    info = { duration = 0, isLive = True }
+                in
+                Expect.equal info.isLive True
+        , test "two identical StreamInfos are equal" <|
+            \() ->
+                let
+                    i1 : Dash.StreamInfo
+                    i1 = { duration = 60.0, isLive = False }
+                    i2 : Dash.StreamInfo
+                    i2 = { duration = 60.0, isLive = False }
+                in
+                Expect.equal i1 i2
+        , test "live and VOD StreamInfos are not equal" <|
+            \() ->
+                let
+                    vod : Dash.StreamInfo
+                    vod = { duration = 3600.0, isLive = False }
+                    live : Dash.StreamInfo
+                    live = { duration = 0, isLive = True }
+                in
+                Expect.notEqual vod live
+        ]
+
+
+mediaTypeTests : Test
+mediaTypeTests =
+    describe "MediaType"
+        [ test "Video and Audio are distinct" <|
+            \() ->
+                Expect.notEqual Dash.Video Dash.Audio
+        , test "Video equals Video" <|
+            \() ->
+                Expect.equal Dash.Video Dash.Video
+        , test "Audio equals Audio" <|
+            \() ->
+                Expect.equal Dash.Audio Dash.Audio
+        , test "all MediaType values are distinct" <|
+            \() ->
+                let
+                    types = [ Dash.Video, Dash.Audio ]
+                in
+                List.length (List.filter (\t -> List.length (List.filter ((==) t) types) == 1) types)
+                    |> Expect.equal 2
+        , test "mediaTypeToString Video is \"video\"" <|
+            \() ->
+                Dash.mediaTypeToString Dash.Video
+                    |> Expect.equal "video"
+        , test "mediaTypeToString Audio is \"audio\"" <|
+            \() ->
+                Dash.mediaTypeToString Dash.Audio
+                    |> Expect.equal "audio"
+        , test "mediaTypeToString Video and Audio strings are distinct" <|
+            \() ->
+                Expect.notEqual
+                    (Dash.mediaTypeToString Dash.Video)
+                    (Dash.mediaTypeToString Dash.Audio)
+        ]
+
+
+taskTypeTests : Test
+taskTypeTests =
+    describe "Task type constraints"
+        [ test "create is Task Error PlayerId" <|
+            \() ->
+                -- Task Error: fails with NotSupported if dash.js is unavailable
+                let
+                    _ : Task.Task Media.Error Dash.PlayerId
+                    _ = Dash.create
+                in
+                Expect.pass
+        , test "initialize is Task Error ()" <|
+            \() ->
+                -- Task Error: fails if player or element not found, or network error
+                let
+                    _ : Task.Task Media.Error ()
+                    _ = Dash.initialize (Dash.PlayerId 0) (Media.id "video-el") "https://example.com/stream.mpd" False
+                in
+                Expect.pass
+        , test "getRepresentations is Task Never (List Representation)" <|
+            \() ->
+                -- Task Never: always succeeds (returns empty list as fallback)
+                let
+                    _ : Task.Task Never (List Dash.Representation)
+                    _ = Dash.getRepresentations (Dash.PlayerId 0) Dash.Video
+                in
+                Expect.pass
+        , test "getCurrentRepresentation is Task Never (Maybe Representation)" <|
+            \() ->
+                -- Task Never: always succeeds (returns Nothing as fallback)
+                let
+                    _ : Task.Task Never (Maybe Dash.Representation)
+                    _ = Dash.getCurrentRepresentation (Dash.PlayerId 0) Dash.Video
+                in
+                Expect.pass
+        , test "getStreamInfo is Task Never (Maybe StreamInfo)" <|
+            \() ->
+                -- Task Never: always succeeds (returns Nothing before initialization)
+                let
+                    _ : Task.Task Never (Maybe Dash.StreamInfo)
+                    _ = Dash.getStreamInfo (Dash.PlayerId 0)
+                in
+                Expect.pass
+        , test "getBufferLength is Task Never Float" <|
+            \() ->
+                -- Task Never: always succeeds (returns 0.0 as fallback)
+                let
+                    _ : Task.Task Never Float
+                    _ = Dash.getBufferLength (Dash.PlayerId 0) Dash.Video
+                in
+                Expect.pass
+        ]
